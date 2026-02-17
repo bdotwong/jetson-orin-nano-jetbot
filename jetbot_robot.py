@@ -1,6 +1,40 @@
 """
 JetBot Robot Class - JetPack 6 Compatible
 Modernized for Jetson Orin Nano with Python 3.10
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+⚠  MOTOR HAT DRIVER ON ORIN NANO + JETPACK 6  ⚠
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Old library (JetPack 4):  pip install Adafruit-MotorHAT
+  → DEPRECATED. Do NOT use.
+
+New library (JetPack 6):
+  pip3 install adafruit-blinka adafruit-circuitpython-motorkit
+
+Blinka / Orin Nano detection issue (as of early 2025):
+  adafruit-platformdetect may not auto-detect the Orin Nano board,
+  causing a RuntimeError on import. GitHub issue #951 / #387.
+
+  WORKAROUND: set the environment variable before running:
+    export BLINKA_JETSON_IGGPU=1
+  Or set it permanently in ~/.bashrc.
+
+  If Blinka still fails, check that your platformdetect version is
+  current:  pip3 install --upgrade adafruit-blinka adafruit-platformdetect
+
+I2C BUS:
+  Orin Nano I2C bus 7 (Motor HAT at 0x60).
+  Check with:  sudo i2cdetect -y -r 7
+  You MUST pass i2c=board.I2C() explicitly — MotorKit() with no
+  arguments will default to the wrong bus on Orin Nano.
+
+  Correct usage:
+    import board
+    from adafruit_motorkit import MotorKit
+    kit = MotorKit(i2c=board.I2C())
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 """
 
 import time
@@ -9,11 +43,21 @@ import threading
 from typing import Tuple, Optional
 
 try:
+    import board
     from adafruit_motorkit import MotorKit
     from adafruit_motor import motor
+    _MOTORKIT_AVAILABLE = True
 except ImportError:
-    print("Warning: adafruit-circuitpython-motorkit not installed")
-    print("Install with: pip3 install adafruit-circuitpython-motorkit")
+    _MOTORKIT_AVAILABLE = False
+    print("⚠  adafruit-circuitpython-motorkit / adafruit-blinka not installed.")
+    print("   Install with:")
+    print("     pip3 install adafruit-blinka adafruit-circuitpython-motorkit")
+    print("   Then add to ~/.bashrc:  export BLINKA_JETSON_IGGPU=1")
+except RuntimeError as e:
+    _MOTORKIT_AVAILABLE = False
+    print(f"⚠  Blinka failed to detect Orin Nano board: {e}")
+    print("   Try:  export BLINKA_JETSON_IGGPU=1  (add to ~/.bashrc)")
+    print("   Or upgrade:  pip3 install --upgrade adafruit-blinka adafruit-platformdetect")
 
 
 class Robot:
@@ -42,11 +86,23 @@ class Robot:
             left_trim: Speed adjustment for left motor (-1.0 to 1.0)
             right_trim: Speed adjustment for right motor (-1.0 to 1.0)
         """
+        if not _MOTORKIT_AVAILABLE:
+            raise RuntimeError(
+                "MotorKit not available. Install adafruit-blinka and "
+                "adafruit-circuitpython-motorkit, then set BLINKA_JETSON_IGGPU=1."
+            )
+
         # Initialize motor controller
+        # IMPORTANT: pass i2c=board.I2C() explicitly.
+        # On Orin Nano, MotorKit() with no i2c arg selects the wrong bus.
         try:
-            self.motor_kit = MotorKit(address=i2c_address)
+            self.motor_kit = MotorKit(address=i2c_address, i2c=board.I2C())
         except Exception as e:
-            raise RuntimeError(f"Failed to initialize Motor HAT at 0x{i2c_address:02x}: {e}")
+            raise RuntimeError(
+                f"Failed to initialize Motor HAT at 0x{i2c_address:02x}: {e}\n"
+                f"Check: sudo i2cdetect -y -r 7  (Orin Nano uses bus 7)\n"
+                f"Check: export BLINKA_JETSON_IGGPU=1"
+            )
         
         # Select motor channels
         self.left_motor = getattr(self.motor_kit, f'motor{left_motor_channel}')
